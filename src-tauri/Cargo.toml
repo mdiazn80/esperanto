@@ -1,0 +1,70 @@
+[package]
+name = "esperanto"
+version = "0.1.0"
+description = "Live transcription and translation of system audio, fully local"
+authors = ["Miguel Diaz"]
+edition = "2024"
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "esperanto_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-store = "2"
+tauri-plugin-log = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+anyhow = "1"
+thiserror = "2"
+parking_lot = "0.12"
+crossbeam-channel = "0.5"
+futures-util = "0.3"
+tokio = { version = "1", features = ["fs", "io-util", "rt", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
+rustfft = "6"
+ndarray = "0.17"
+ort = { version = "=2.0.0-rc.15" }
+tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSArray", "NSString", "NSUUID", "NSValue"] }
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+block2 = "0.6"
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+# Build scripts and proc-macros (host code) must not be stripped: on recent
+# macOS the stripped proc-macro dylibs fail to load ("mis-aligned LINKEDIT
+# string pool") and the build dies with `can't find crate for ..._derive`.
+[profile.release.build-override]
+strip = false
+
+# whisper.cpp / onnxruntime are painfully slow without optimizations, even in dev.
+[profile.dev.package."*"]
+opt-level = 3

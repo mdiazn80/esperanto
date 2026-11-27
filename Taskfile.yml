@@ -1,0 +1,179 @@
+# https://taskfile.dev
+version: "3"
+
+vars:
+  APP_NAME: Esperanto
+  TAURI_DIR: src-tauri
+  ICON_SRC: icon/icon.png
+  ICON_DARK: icon/icon-dark.png
+  BUNDLE_DIR: "{{.TAURI_DIR}}/target/release/bundle"
+
+tasks:
+  default:
+    desc: List the available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  # ------------------------------------------------------------------ setup
+  setup:
+    desc: Install the system tools and project dependencies
+    cmds:
+      - task: setup:system
+      - task: install
+
+  setup:system:
+    desc: Install the native toolchain (Xcode CLT, cmake for whisper.cpp, Rust)
+    platforms: [darwin]
+    cmds:
+      - xcode-select -p >/dev/null 2>&1 || xcode-select --install
+      - command -v cmake >/dev/null || brew install cmake
+      - command -v rustup >/dev/null || (curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y)
+      - command -v pnpm >/dev/null || npm install -g pnpm
+
+  install:
+    desc: Install JavaScript and Rust dependencies
+    sources: [package.json, pnpm-lock.yaml, "{{.TAURI_DIR}}/Cargo.toml"]
+    cmds:
+      - pnpm install
+      - cargo fetch --manifest-path {{.TAURI_DIR}}/Cargo.toml
+
+  # ------------------------------------------------------------ development
+  dev:
+    desc: Run the app in development mode (hot reload)
+    deps: [install]
+    cmds:
+      - pnpm tauri dev
+
+  dev:web:
+    desc: Run only the Vite frontend (no Tauri APIs)
+    cmds:
+      - pnpm dev
+
+  # ------------------------------------------------------------------ build
+  build:
+    desc: Build the release .app and .dmg
+    deps: [install]
+    cmds:
+      - pnpm tauri build
+      - echo "Bundles in {{.BUNDLE_DIR}}"
+
+  build:app:
+    desc: Build only the .app bundle (faster than the dmg)
+    deps: [install]
+    cmds:
+      - pnpm tauri build --bundles app
+
+  build:debug:
+    desc: Build a debug .app bundle
+    deps: [install]
+    cmds:
+      - pnpm tauri build --debug --bundles app
+
+  open:
+    desc: Open the last release build
+    platforms: [darwin]
+    cmds:
+      - open "{{.BUNDLE_DIR}}/macos/{{.APP_NAME}}.app"
+
+  # ---------------------------------------------------------------- quality
+  check:
+    desc: Type-check the frontend and the Rust backend
+    cmds:
+      - pnpm exec tsc --noEmit
+      - cargo check --manifest-path {{.TAURI_DIR}}/Cargo.toml
+
+  lint:
+    desc: Run clippy on the backend
+    cmds:
+      - cargo clippy --manifest-path {{.TAURI_DIR}}/Cargo.toml -- -D warnings
+
+  fmt:
+    desc: Format the Rust code
+    cmds:
+      - cargo fmt --manifest-path {{.TAURI_DIR}}/Cargo.toml
+
+  test:
+    desc: Run the Rust unit tests
+    cmds:
+      - cargo test --manifest-path {{.TAURI_DIR}}/Cargo.toml
+
+  # ------------------------------------------------------------------ tauri
+  icons:
+    desc: Regenerate every app icon (bundle + light/dark variants) from icon/icon.png
+    sources: ["{{.ICON_SRC}}", scripts/make_dark_icon.py]
+    cmds:
+      - task: icons:dark
+      - pnpm tauri icon {{.ICON_SRC}}
+      - rm -rf {{.TAURI_DIR}}/icons/android {{.TAURI_DIR}}/icons/ios
+      - cp {{.ICON_SRC}} public/icon.png
+
+  icons:dark:
+    desc: Derive the dark-mode icon (icon/icon-dark.png) from icon/icon.png
+    cmds:
+      - uv run --with pillow python scripts/make_dark_icon.py {{.ICON_SRC}} {{.ICON_DARK}}
+      - cp {{.ICON_DARK}} public/icon-dark.png
+
+  info:
+    desc: Show the Tauri environment information
+    cmds:
+      - pnpm tauri info
+
+  permissions:
+    desc: List the permissions available to capabilities
+    cmds:
+      - pnpm tauri permission ls
+
+  plugin:add:
+    desc: "Add an official Tauri plugin (usage: task plugin:add -- <name>)"
+    cmds:
+      - pnpm tauri add {{.CLI_ARGS}}
+
+  update:
+    desc: Update Tauri crates and npm packages
+    cmds:
+      - cargo update --manifest-path {{.TAURI_DIR}}/Cargo.toml
+      - pnpm update
+
+  # --------------------------------------------------------------- app data
+  logs:
+    desc: Follow the application log
+    platforms: [darwin]
+    cmds:
+      - tail -f ~/Library/Logs/com.mdiazn80.esperanto/*.log
+
+  models:
+    desc: Open the folder with the downloaded AI models
+    platforms: [darwin]
+    cmds:
+      - mkdir -p "$HOME/Library/Application Support/com.mdiazn80.esperanto/models"
+      - open "$HOME/Library/Application Support/com.mdiazn80.esperanto/models"
+
+  reset:permission:
+    desc: Reset the macOS "System Audio Recording Only" permission for the app
+    platforms: [darwin]
+    cmds:
+      - tccutil reset AudioCapture com.mdiazn80.esperanto
+
+  test:capture:
+    desc: Integration tests with real models and live system audio (plays a WAV)
+    cmds:
+      - mkdir -p .cache/test-audio
+      - say -v Samantha -o .cache/test-audio/a1.wav --file-format=WAVE --data-format=LEF32@16000 "Good morning everyone, thanks for joining the meeting today. Let's review the project status."
+      - say -v Samantha -o .cache/test-audio/a2.wav --file-format=WAVE --data-format=LEF32@16000 "I think we should finish the design before the end of the week."
+      - say -v Daniel -o .cache/test-audio/b1.wav --file-format=WAVE --data-format=LEF32@16000 "I agree, but we still need more time to test the new features properly."
+      - ESPERANTO_MODELS="$HOME/Library/Application Support/com.mdiazn80.esperanto/models" ESPERANTO_AUDIO="$PWD/.cache/test-audio" cargo test --manifest-path {{.TAURI_DIR}}/Cargo.toml --lib -- --include-ignored --nocapture
+
+  reset:state:
+    desc: Forget saved settings and window position (keeps the models)
+    platforms: [darwin]
+    cmds:
+      - rm -f "$HOME/Library/Application Support/com.mdiazn80.esperanto/settings.json"
+      - rm -f "$HOME/Library/Application Support/com.mdiazn80.esperanto/.window-state.json"
+
+  # ------------------------------------------------------------------ clean
+  clean:
+    desc: Remove build artifacts
+    cmds:
+      - rm -rf dist
+      - cargo clean --manifest-path {{.TAURI_DIR}}/Cargo.toml

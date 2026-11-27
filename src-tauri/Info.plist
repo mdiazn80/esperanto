@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Shown by the "System Audio Recording Only" permission prompt (Core Audio process tap). -->
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Esperanto listens to the audio played by other apps (Teams, Meet, Zoom…) to transcribe and translate it locally. It never records your screen or your microphone.</string>
+</dict>
+</plist>
