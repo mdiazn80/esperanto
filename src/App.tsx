@@ -6,7 +6,7 @@ import { ask, save } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { error as logError } from "@tauri-apps/plugin-log";
 
-import { api, DEFAULT_SETTINGS, type AudioPermission, loadSettings, requiredModels, saveSettings, type Lang, type ModelInfo, type Segment, type Settings } from "./api";
+import { type AlignGroup, api, DEFAULT_SETTINGS, type AudioPermission, loadSettings, requiredModels, saveSettings, type Lang, type ModelInfo, type Segment, type Settings } from "./api";
 import { I18nContext, makeT } from "./i18n";
 import { speakerName } from "./speakers";
 import { Transcript } from "./components/Transcript";
@@ -111,12 +111,12 @@ export default function App() {
         setPartial((p) => (payload.text ? { text: payload.text, translation: p.translation } : { text: "", translation: "" })),
       ),
       listen<Segment>("pipeline://segment", ({ payload }) => setSegments((s) => [...s, payload])),
-      listen<{ id: number | null; text: string; target: string }>("pipeline://translation", ({ payload }) => {
+      listen<{ id: number | null; text: string; target: string; groups: AlignGroup[] }>("pipeline://translation", ({ payload }) => {
         if (payload.id == null) {
           setPartial((p) => (p.text ? { ...p, translation: payload.text } : p));
         } else {
           setSegments((all) =>
-            all.map((s) => (s.id === payload.id ? { ...s, translation: payload.text, translationTarget: payload.target } : s)),
+            all.map((s) => (s.id === payload.id ? { ...s, translation: payload.text, translationTarget: payload.target, alignment: payload.groups } : s)),
           );
         }
       }),

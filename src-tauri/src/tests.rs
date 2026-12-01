@@ -38,8 +38,34 @@ fn translates_english_to_spanish() {
     let out = t
         .translate("Good morning everyone, thanks for joining the meeting today.")
         .unwrap();
-    println!("translation ({:?}): {out}", start.elapsed());
-    assert!(out.to_lowercase().contains("buenos días"), "{out}");
+    println!("translation ({:?}): {}", start.elapsed(), out.text);
+    assert!(out.text.to_lowercase().contains("buenos días"), "{}", out.text);
+}
+
+#[test]
+#[ignore]
+fn aligns_words_and_expressions() {
+    let mut t = Translator::load(&models().join("opus-mt-en-es")).unwrap();
+    let source = "I need to take care of my little brother tomorrow.";
+    let out = t.translate(source).unwrap();
+    let src: Vec<&str> = source.split_whitespace().collect();
+    let tgt: Vec<&str> = out.text.split_whitespace().collect();
+    let show = |g: &crate::translator::AlignGroup| {
+        let s: Vec<&str> = g.source.iter().map(|&i| src[i]).collect();
+        let t: Vec<&str> = g.target.iter().map(|&i| tgt[i]).collect();
+        format!("{} = {}", s.join(" "), t.join(" "))
+    };
+    let groups: Vec<String> = out.groups.iter().map(show).collect();
+    println!("{} -> {}\n{groups:#?}", source, out.text);
+    let partner = |word: &str| {
+        out.groups
+            .iter()
+            .find(|g| g.target.iter().any(|&i| tgt[i] == word))
+            .map(show)
+            .unwrap_or_default()
+    };
+    assert!(partner("hermano").contains("brother"), "{groups:?}");
+    assert!(partner("cuidar").contains("care"), "{groups:?}");
 }
 
 #[test]

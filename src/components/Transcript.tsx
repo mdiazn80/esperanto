@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Segment } from "../api";
+import type { AlignGroup, Segment } from "../api";
 import { useT } from "../i18n";
 import { speakerColor, speakerName } from "../speakers";
 
@@ -94,12 +94,7 @@ export function Transcript({ icon, segments, partial, speakers, names, showTrans
               )}
               <time>{fmtTime(s.startMs)}</time>
             </div>
-            <div className="line-body">
-              <p className="original" lang={s.lang}>{s.text}</p>
-              {showTranslation && s.translation && (
-                <p className="translated" lang={s.translationTarget}>{s.translation}</p>
-              )}
-            </div>
+            <LineBody segment={s} showTranslation={showTranslation} />
           </article>
         );
       })}
@@ -116,6 +111,52 @@ export function Transcript({ icon, segments, partial, speakers, names, showTrans
         </article>
       )}
     </div>
+  );
+}
+
+/** Original and translation; hovering a word highlights what it corresponds
+ * to on the other side (and the rest of its expression on its own side). */
+function LineBody({ segment: s, showTranslation }: { segment: Segment; showTranslation: boolean }) {
+  const [active, setActive] = useState<AlignGroup | null>(null);
+  const groups = showTranslation && s.translation ? s.alignment ?? [] : [];
+  const hover = (side: "source" | "target", word: number) =>
+    setActive(groups.find((g) => g[side].includes(word)) ?? null);
+  return (
+    <div className="line-body" onMouseLeave={() => setActive(null)}>
+      <p className="original" lang={s.lang}>
+        {groups.length ? <Words text={s.text} marked={active?.source} onHover={(w) => hover("source", w)} /> : s.text}
+      </p>
+      {showTranslation && s.translation && (
+        <p className="translated" lang={s.translationTarget}>
+          {groups.length ? (
+            <Words text={s.translation} marked={active?.target} onHover={(w) => hover("target", w)} />
+          ) : (
+            s.translation
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Splits like the backend does (trimmed, on whitespace) so indices match. */
+function Words({ text, marked, onHover }: { text: string; marked?: number[]; onHover: (word: number) => void }) {
+  let word = -1;
+  return (
+    <>
+      {text
+        .trim()
+        .split(/(\s+)/)
+        .map((part, i) => {
+          if (!part || /^\s+$/.test(part)) return part;
+          const w = ++word;
+          return (
+            <span key={i} className={`w${marked?.includes(w) ? " on" : ""}`} onMouseEnter={() => onHover(w)}>
+              {part}
+            </span>
+          );
+        })}
+    </>
   );
 }
 

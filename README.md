@@ -11,15 +11,20 @@ Core Audio process tap (system audio only → 16 kHz mono, no screen, no microph
 Energy VAD / segmenter ──► Whisper (whisper.cpp, Metal) ──► live line + final segments
                                     │
                                     ├──► WeSpeaker embedding (sherpa-onnx model, ONNX Runtime) ──► online speaker clustering
-                                    └──► Opus-MT (MarianMT ONNX, ONNX Runtime) ──► translation
+                                    └──► Opus-MT (MarianMT ONNX, ONNX Runtime) ──► translation + word alignment
 ```
+
+Hovering a word in a finished line highlights what it corresponds to in the
+other language (whole expressions included). The alignment comes from the
+translator's own cross-attention, exposed as extra outputs when the decoder
+is loaded, so it needs no extra model.
 
 | Area | Code |
 |---|---|
 | Audio capture | `src-tauri/src/audio.rs` |
 | Voice activity / utterances | `src-tauri/src/segmenter.rs` |
 | Transcription | `src-tauri/src/transcriber.rs` |
-| Translation | `src-tauri/src/translator.rs` |
+| Translation & word alignment | `src-tauri/src/translator.rs` |
 | Speakers (diarization) | `src-tauri/src/diarizer.rs` |
 | Model catalog & download | `src-tauri/src/models.rs` |
 | Session orchestration | `src-tauri/src/pipeline.rs` |

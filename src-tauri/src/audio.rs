@@ -7,6 +7,16 @@
 //!
 //! Pipeline: process tap → private aggregate device → IO block → mono mixdown
 //! → resample to 16 kHz → channel.
+//!
+//! Two things change under our feet during a call, typically when Teams turns
+//! on the microphone of Bluetooth headphones (they switch to their low quality
+//! "headset" mode):
+//! - the device sample rate drops (48 kHz → 24 or 16 kHz), so the rate is
+//!   watched and the resampler follows it, otherwise Whisper gets sped-up
+//!   audio and makes up text;
+//! - the headphones' microphone shows up as an extra input stream of the
+//!   aggregate device, before the tap, so only the tap stream (the last one)
+//!   is read, never the microphone.
 
 use crossbeam_channel::Sender;
 
@@ -134,6 +144,8 @@ mod imp {
     use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
     use std::ffi::{CStr, c_void};
     use std::ptr::NonNull;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
     fn check(status: i32, what: &str) -> Result<()> {
         if status == 0 {
@@ -198,6 +210,7 @@ mod imp {
     /// Averages each output sample over the input samples it covers (box
     /// filter + decimation). Plenty for speech going into Whisper.
     struct Resampler {
+        input_rate: f64,
         step: f64,
         pos: f64,
         acc: f32,
@@ -208,12 +221,18 @@ mod imp {
     impl Resampler {
         fn new(input_rate: f64) -> Self {
             Self {
+                input_rate,
                 step: SAMPLE_RATE as f64 / input_rate,
                 pos: 0.0,
                 acc: 0.0,
                 n: 0,
                 out: Vec::new(),
             }
+        }
+
+        fn set_rate(&mut self, input_rate: f64) {
+            self.input_rate = input_rate;
+            self.step = SAMPLE_RATE as f64 / input_rate;
         }
 
         fn push(&mut self, sample: f32) {
@@ -242,6 +261,8 @@ mod imp {
         device: AudioObjectID,
         proc_id: AudioDeviceIOProcID,
         _block: RcBlock<IoBlock>,
+        watching: Arc<AtomicBool>,
+        watcher: Option<std::thread::JoinHandle<()>>,
     }
 
     // The ids are plain integers; the block is only invoked by Core Audio.
@@ -308,6 +329,13 @@ mod imp {
                     "reading the output UID",
                 )?
             };
+            // Tests can build the aggregate around another device (e.g. one
+            // with a microphone) without changing the system output.
+            #[cfg(test)]
+            let output_uid = match std::env::var("ESPERANTO_CAPTURE_DEVICE_UID") {
+                Ok(uid) => NSString::from_str(&uid),
+                Err(_) => output_uid,
+            };
 
             let uid = NSUUID::new().UUIDString();
             let yes = NSNumber::new_bool(true);
@@ -352,18 +380,28 @@ mod imp {
             device: AudioObjectID,
             tx: Sender<Vec<f32>>,
         ) -> Result<Self> {
-            // 3. The tap format (float32, usually 48 kHz).
+            // 3. The tap format (float32, usually 48 kHz). The data reaches
+            //    the IO block at the aggregate device's rate, which follows
+            //    the output device and can change mid-session.
             let format: AudioStreamBasicDescription =
                 unsafe { get(tap, kAudioTapPropertyFormat, "reading the tap format")? };
-            let channels = format.mChannelsPerFrame.max(1) as usize;
-            let interleaved = format.mFormatFlags & (1 << 5) == 0; // !kAudioFormatFlagIsNonInterleaved
+            let device_rate = move || unsafe {
+                get::<f64>(device, kAudioDevicePropertyNominalSampleRate, "reading the sample rate")
+                    .ok()
+                    .filter(|r| *r >= 8000.0)
+            };
+            let initial = device_rate().unwrap_or(format.mSampleRate);
             log::info!(
-                "system audio tap: {} Hz, {} channel(s)",
+                "system audio tap: {} Hz, {} channel(s); capture device at {initial} Hz",
                 format.mSampleRate,
-                channels
+                format.mChannelsPerFrame
             );
+            let rate = Arc::new(AtomicU64::new(initial.to_bits()));
+            let streams_seen = Arc::new(AtomicUsize::new(0));
 
-            let resampler = parking_lot::Mutex::new(Resampler::new(format.mSampleRate));
+            let resampler = parking_lot::Mutex::new(Resampler::new(initial));
+            let block_rate = rate.clone();
+            let block_streams = streams_seen.clone();
             let block = RcBlock::new(
                 move |_now: NonNull<AudioTimeStamp>,
                       input: NonNull<AudioBufferList>,
@@ -375,45 +413,60 @@ mod imp {
                     if n_buffers == 0 {
                         return;
                     }
+                    block_streams.store(n_buffers, Ordering::Relaxed);
                     let buffers =
                         unsafe { std::slice::from_raw_parts(list.mBuffers.as_ptr(), n_buffers) };
+                    // Sub-device inputs (a headset microphone) come first; the
+                    // tap, which is mono, is always the last stream.
+                    let b = &buffers[n_buffers - 1];
+                    if b.mData.is_null() {
+                        return;
+                    }
                     let mut r = resampler.lock();
-                    if interleaved || n_buffers == 1 {
-                        let b = &buffers[0];
-                        if b.mData.is_null() {
-                            return;
-                        }
-                        let ch = (b.mNumberChannels as usize).max(1);
-                        let data = unsafe {
-                            std::slice::from_raw_parts(
-                                b.mData as *const f32,
-                                b.mDataByteSize as usize / 4,
-                            )
-                        };
-                        for frame in data.chunks_exact(ch) {
-                            r.push(frame.iter().sum::<f32>() / ch as f32);
-                        }
-                    } else {
-                        let planes: Vec<&[f32]> = buffers
-                            .iter()
-                            .filter(|b| !b.mData.is_null())
-                            .map(|b| unsafe {
-                                std::slice::from_raw_parts(
-                                    b.mData as *const f32,
-                                    b.mDataByteSize as usize / 4,
-                                )
-                            })
-                            .collect();
-                        let frames = planes.iter().map(|p| p.len()).min().unwrap_or(0);
-                        for i in 0..frames {
-                            r.push(planes.iter().map(|p| p[i]).sum::<f32>() / planes.len() as f32);
-                        }
+                    let current = f64::from_bits(block_rate.load(Ordering::Relaxed));
+                    if current != r.input_rate {
+                        r.set_rate(current);
+                    }
+                    let ch = (b.mNumberChannels as usize).max(1);
+                    let data = unsafe {
+                        std::slice::from_raw_parts(b.mData as *const f32, b.mDataByteSize as usize / 4)
+                    };
+                    for frame in data.chunks_exact(ch) {
+                        r.push(frame.iter().sum::<f32>() / ch as f32);
                     }
                     if !r.out.is_empty() {
                         let _ = tx.try_send(std::mem::take(&mut r.out));
                     }
                 },
             );
+
+            // Follows rate changes (and logs the stream layout) off the
+            // real-time thread.
+            let watching = Arc::new(AtomicBool::new(true));
+            let watcher = {
+                let watching = watching.clone();
+                let rate = rate.clone();
+                std::thread::Builder::new()
+                    .name("audio-watch".into())
+                    .spawn(move || {
+                        let mut streams = 0;
+                        while watching.load(Ordering::Relaxed) {
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                            if let Some(now) = device_rate() {
+                                let before = f64::from_bits(rate.swap(now.to_bits(), Ordering::Relaxed));
+                                if before != now {
+                                    log::info!("capture device sample rate changed: {before} Hz -> {now} Hz");
+                                }
+                            }
+                            let seen = streams_seen.load(Ordering::Relaxed);
+                            if seen != streams {
+                                streams = seen;
+                                log::info!("capture device input streams: {seen} (reading the last, the tap)");
+                            }
+                        }
+                    })
+                    .ok()
+            };
 
             // 4. Start pulling audio.
             let mut proc_id: AudioDeviceIOProcID = None;
@@ -440,10 +493,16 @@ mod imp {
                 device,
                 proc_id,
                 _block: block,
+                watching,
+                watcher,
             })
         }
 
-        pub fn stop(self) {
+        pub fn stop(mut self) {
+            self.watching.store(false, Ordering::Relaxed);
+            if let Some(w) = self.watcher.take() {
+                let _ = w.join();
+            }
             unsafe {
                 AudioDeviceStop(self.device, self.proc_id);
                 AudioDeviceDestroyIOProcID(self.device, self.proc_id);

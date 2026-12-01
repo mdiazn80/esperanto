@@ -9,6 +9,7 @@
   --accent-ink: #17171a;
   --danger: #d64545;
   --ok: #1f9e74;
+  --translation: #2f6fb0;
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
   --radius: 10px;
 
@@ -30,6 +31,7 @@
     --border: #333338;
     --text: #ececef;
     --muted: #9a9aa3;
+    --translation: #7cb4ec;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
   }
@@ -42,6 +44,7 @@
   --border: #333338;
   --text: #ececef;
   --muted: #9a9aa3;
+  --translation: #7cb4ec;
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
@@ -313,13 +316,25 @@ select {
 .original {
   margin: 0;
   font-size: var(--text-size);
+  font-weight: 500;
   line-height: 1.5;
 }
+/* The translation gets its own hue (not just a lighter grey) so the two
+   texts are told apart at a glance in both themes. */
 .translated {
   margin: 4px 0 0;
-  color: var(--muted);
-  font-size: calc(var(--text-size) * 0.9);
-  font-style: italic;
+  color: var(--translation);
+  font-size: calc(var(--text-size) * 0.92);
+  line-height: 1.5;
+}
+/* Word alignment highlight (hover a word to see its counterpart). */
+.w {
+  border-radius: 3px;
+  transition: background-color 80ms ease;
+}
+.w.on {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
 }
 .size-s {
   --text-size: 15px;

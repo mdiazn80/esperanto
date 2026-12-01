@@ -26,7 +26,7 @@ use crate::diarizer::{Embedder, SpeakerTracker};
 use crate::models;
 use crate::segmenter::{Event, Segmenter};
 use crate::transcriber::Transcriber;
-use crate::translator::Translator;
+use crate::translator::{AlignGroup, Translator};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +75,8 @@ struct Translation {
     id: Option<u64>,
     text: String,
     target: String,
+    /// Word correspondences with the original (finished segments only).
+    groups: Vec<AlignGroup>,
 }
 
 /// Segment ids are unique for the whole app run, across sessions.
@@ -436,8 +438,9 @@ fn translate_loop(
                         "pipeline://translation",
                         Translation {
                             id,
-                            text: t,
+                            text: t.text,
                             target,
+                            groups: if id.is_some() { t.groups } else { Vec::new() },
                         },
                     );
                 }

@@ -15,6 +15,13 @@ export interface ModelInfo {
   installed: boolean;
 }
 
+/** Original and translated words that correspond to each other (word indices
+ * of the whitespace-split, trimmed texts). */
+export interface AlignGroup {
+  source: number[];
+  target: number[];
+}
+
 export interface Segment {
   id: number;
   startMs: number;
@@ -24,6 +31,7 @@ export interface Segment {
   lang: string;
   translation?: string;
   translationTarget?: string;
+  alignment?: AlignGroup[];
 }
 
 export interface Settings {
